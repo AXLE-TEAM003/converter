@@ -4,6 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 from PIL import Image
+from app import converters
 from docx import Document
 from openpyxl import load_workbook
 from reportlab.pdfgen import canvas
