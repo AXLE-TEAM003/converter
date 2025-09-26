@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from app import converters
 from docx import Document
 from openpyxl import load_workbook
@@ -17,7 +17,7 @@ app = FastAPI()
 # Paths
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "app" / "static"
-TEMPLATES_DIR = BASE_DIR / "app" / "templates"  # ✅ Fixed path
+TEMPLATES_DIR = BASE_DIR / "app" / "templates"
 OUTPUT_DIR = BASE_DIR / "app" / "output"
 
 STATIC_DIR.mkdir(exist_ok=True)
@@ -25,7 +25,7 @@ TEMPLATES_DIR.mkdir(exist_ok=True)
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))  # ✅ Now points correctly
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -36,7 +36,7 @@ async def index(request: Request):
 # ---------------------- Image Conversion ---------------------- #
 @app.post("/convert-images")
 async def convert_images(
-    files: list[UploadFile] = File(...), 
+    files: list[UploadFile] = File(...),
     filename: str = Form(None)
 ):
     if not files:
@@ -47,21 +47,27 @@ async def convert_images(
 
     image_list = []
     for file in files:
-        ext = os.path.splitext(file.filename)[1].lower()
-        if ext not in [".jpg", ".jpeg", ".png"]:
+        try:
+            ext = os.path.splitext(file.filename)[1].lower()
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as temp_file:
+                temp_file.write(await file.read())
+                temp_path = temp_file.name
+
+            # Try to open any valid image format
+            img = Image.open(temp_path).convert("RGB")
+            image_list.append(img)
+
+        except UnidentifiedImageError:
+            # Skip files that are not valid images
             continue
-
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as temp_file:
-            temp_file.write(await file.read())
-            temp_path = temp_file.name
-
-        img = Image.open(temp_path).convert("RGB")
-        image_list.append(img)
-        os.unlink(temp_path)  # clean temp file
+        finally:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)  # Clean up temp file
 
     if not image_list:
         raise HTTPException(status_code=400, detail="No valid image files")
 
+    # Save all images into a single PDF
     image_list[0].save(output_file, save_all=True, append_images=image_list[1:])
     return FileResponse(output_file, filename=output_filename)
 
